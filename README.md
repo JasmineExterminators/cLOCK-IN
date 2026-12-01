@@ -5,14 +5,14 @@ A punch clock for studying. Clock in when you lock in, get paid by the hour, and
 ## What's in it
 
 - **Time clock**: clock in (button, Enter in the task box, or Space), with a live timer and live earnings. Clocking out prints a shift receipt.
-- **Water cooler run**: while you're on the clock, take a 5-minute break. The timer pauses (breaks aren't paid), a countdown shows how long you have left, and when time's up you get a chime, a notification if the tab is in the background, and a nudge to lock back in. Your crew sees you're at the water cooler.
+- **Break-room run**: while you're on the clock, take a 5-minute break. Every break gets a new name (a vending machine raid, a coffee pilgrimage, a hallway lap...). The timer pauses (breaks aren't paid), a countdown shows how long you have left, and when time's up you get a chime, a notification if the tab is in the background, and a nudge to lock back in. Your crew sees which break you're on.
 - **Weekly payday**: shifts add to "this week's pay". Every Friday at 5 PM that week's pay becomes a paycheck you open and deposit. Change the day and time with `PAYDAY` in `js/data.js`.
 - **Promotions**: total hours raise your job title and hourly rate (Intern at $15/hr, up to Chief lock-in officer at $65/hr).
 - **Pittsburgh**: eleven homes by neighborhood, from a shared-bedroom dorm through a suite, a studio dorm and a shared apartment, up to a Fox Chapel riverfront mansion, and eight cars (up to the red Vela supercars), all with a skyline, river, and yellow bridge behind your place. Chicago and New York show as locked "next cities".
 - **Accounts**: sign up with email and password and your progress is saved to the cloud after every change, so it follows you to your phone or a new laptop. Without an account the app still works, saved only in that browser.
 - **Friends**: start or join crews with a 6-character code or invite link (needs an account). You can be in up to 10 crews, each with a name any member can change, and switch between them with tabs. Everyone in a crew sees each other's places, hours this week, and who's on the clock right now (with what they're working on).
 - **Living costs**: every home has daily utilities (from $2/day in a dorm double to $110/day in the mansion) and every pet has daily care. They come off each paycheck as deduction lines, so a paycheck can be negative and so can your balance.
-- **Furniture and pets**: buy furniture (plants up to a couch) and pets (fish, bunny, cat, and six dogs: a shelter dog, dachshund, corgi, poodle, husky and golden retriever; bigger dogs cost more a day) in the Shop. Switch your place between Outside and Inside to see your room furnished, with your pets in it. Pets also show in your yard on crew cards.
+- **Furniture and pets**: buy furniture (plants up to a couch) and pets (fish, bunny, cat, and six dogs: a shelter dog, dachshund, corgi, poodle, husky and golden retriever; bigger dogs cost more a day) in the Shop. Switch your place between Outside and Inside to see your room furnished. Your pets wander around the room and the yard (and walk behind the couch, not over it). Pets also show in your yard on crew cards.
 - **Milestones**: post a big assignment to your crew. At least two people suggest what it's worth (at least one of them not you); the bonus is the average. Mark it done (honor system) and the bonus lands on your next paycheck, shows on the Pay page as "(name) bonus", and your crew can congratulate you.
 - **Reports**: think a crewmate's shift looks wrong (say they fell asleep on the clock)? Report it with a fair length. The crew votes; a majority (at least two people) upholds it, or the person can accept it. Upheld reports cut the shift and its pay. Whoever filed a report can retract it while it's still open, and the reported person can post their side of the story for the crew to read before voting.
 - **Payday emails**: every Friday around 5 PM Eastern, anyone with pay waiting gets an email with their paycheck amount. Turn it off, or send yourself a test, from the Pay page.
@@ -64,7 +64,7 @@ Vercel deploys on every push to `main`: framework preset "Other", no build comma
 | `js/app.js` | State, clock in/out, rendering, shop logic |
 | `js/data.js` | Ranks, pay rates, the shop catalog (homes with utilities, cars, furniture, pets). Rebalance the economy here |
 | `js/art.js` | Procedural pixel art for cars, homes, and the scene |
-| `js/room.js` | The inside view: room, furniture, pets, and shop tiles |
+| `js/room.js` | The inside view: room, furniture, pets (and where they can walk), and shop tiles |
 | `js/pixel.js` | Tiny pixel buffer and isometric box rasterizer |
 | `js/glyphs.js` | The dot-matrix font used for the timer and logo |
 | `js/cloud.js` | Sign-in session, calls to the API, and merging two saves |

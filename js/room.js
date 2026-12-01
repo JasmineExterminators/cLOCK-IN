@@ -34,17 +34,23 @@ const DOGS = PETS.filter((p) => p.dog).map((p) => p.id);
 // Where dogs stand, in floor coordinates: inside the room, and out in the yard.
 const ROOM_DOG_SPOTS = [[20, 19], [9, 20], [25, 12], [12, 6], [24, 18], [6, 15]];
 const YARD_DOG_SPOTS = [[12, 20], [4, 13], [22, 22], [17, 23], [3, 20], [26, 17]];
-function drawSprite(P, name, sx, sy, flip = false, k = 1) {
+// lift: pixels off the ground (a hop or a step). dim: darken to match a dim room.
+function drawSprite(P, name, sx, sy, flip = false, k = 1, { lift = 0, dim = 0 } = {}) {
   const rows = SPRITES[name];
   const h = rows.length * k, w = rows[0].length * k;
   const left = sx - Math.floor(w / 2);
-  // soft shadow
-  for (let x = -1; x <= w; x++) for (let j = 1; j <= k; j++) P.set(left + x, sy + j, C.shadow, 0.25);
+  const night = hex('#0e1018');
+  // soft shadow, shrinking a little in the air
+  for (let x = lift > 1 ? 0 : -1; x <= w - (lift > 1 ? 1 : 0); x++) for (let j = 1; j <= k; j++) P.set(left + x, sy + j, C.shadow, 0.25);
   rows.forEach((row, r) => {
     [...row].forEach((ch, i) => {
       if (ch === '.') return;
       const x = flip ? row.length - 1 - i : i;
-      for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) P.set(left + x * k + dx, sy - h + 1 + r * k + dy, hex(PALETTE[ch]));
+      for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) {
+        const px = left + x * k + dx, py = sy - h + 1 + r * k + dy - lift;
+        P.set(px, py, hex(PALETTE[ch]));
+        if (dim) P.set(px, py, night, dim);
+      }
     });
   });
 }
@@ -124,7 +130,7 @@ const PIECES = {
 /* ---------- the room ---------- */
 
 /** Draw the room for a home with the given furniture and pets. light: 0..1 (on the clock = bright). */
-export function renderRoom(home, furniture = [], pets = [], { working = false } = {}) {
+export function renderRoom(home, furniture = [], pets = [], { working = false, walkers = null } = {}) {
   const W = 120, H = 90; // same 4:3 shape as the outside scene, drawn larger
   const P = new Pix(W, H);
   const has = (id) => furniture.includes(id);
@@ -194,9 +200,22 @@ export function renderRoom(home, furniture = [], pets = [], { working = false } 
   if (has('beanbag')) placed.push([4, 11, 'beanbag']);
   if (has('couch')) placed.push([13, 13, 'couch']);
   placed.sort((p, q) => p[0] + p[1] - (q[0] + q[1]));
-  for (const [x, y, name, dz = 0] of placed) PIECES[name](iso, x, y, 2 + dz, light);
+  // Walking pets go in among the furniture: each one is drawn just before the first piece it's behind,
+  // so the couch hides a dog walking behind it.
+  const queue = walkers ? [...walkers.list].sort((p, q) => p.x + p.y - (q.x + q.y)) : [];
+  const behind = (w, boxes) => boxes.some(([, , x1, y1]) => w.x < x1 && w.y < y1);
+  for (const [x, y, name, dz = 0] of placed) {
+    const boxes = name === 'fishtank' && dz ? [] : PIECE_BOXES[name] || [];
+    for (let i = 0; i < queue.length;) {
+      if (behind(queue[i], boxes)) walkers.paint(P, queue.splice(i, 1)[0]);
+      else i++;
+    }
+    PIECES[name](iso, x, y, 2 + dz, light);
+  }
+  queue.forEach((w) => walkers.paint(P, w));
 
-  // pets
+  // pets that stay put (the walking ones were drawn above)
+  if (walkers) pets = pets.filter((id) => id === 'fish');
   if (pets.includes('cat')) {
     const [sx, sy] = has('couch') ? iso.p(16, 15, 6) : iso.p(14, 12, 2);
     drawSprite(P, 'cat', sx, sy);
@@ -263,4 +282,108 @@ export function renderItemTile(kind, id) {
     else { const [sx, sy] = iso.p(8, 8, 2); drawSprite(P, id, sx, sy, false, 2); }
   }
   return P;
+}
+
+/* ---------- pets walking around ---------- */
+
+// Where pets can walk, in floor coordinates: the bounds, and boxes they stay out of (furniture, the house, the car).
+const ROOM_FLOOR = { ox: 54, oy: 31, z: 2, x0: 2.5, y0: 2.5, x1: 26.5, y1: 20.5 };
+const YARD_FLOOR = { ox: 82, oy: 68, z: 5, x0: 1.5, y0: 1.5, x1: 26, y1: 21 };
+const ROOM_BLOCKS = {
+  desk: [[2, 0, 11, 5], [5, 4, 9, 8]], bookshelf: [[0, 2, 4, 10]], tv: [[13, 0, 22, 4]], espresso: [[23, 0, 28, 5]],
+  lamp: [[20.5, 3.5, 23.5, 6.5]], plants: [[0, 16, 4.5, 20.5]], beanbag: [[2.5, 9.5, 8.5, 15.5]], couch: [[12, 12, 23, 18]],
+};
+
+function walkArea(where, { furniture = [], pets = [], home = {} }) {
+  const has = (id) => furniture.includes(id);
+  if (where === 'room') {
+    const blocks = Object.entries(ROOM_BLOCKS).filter(([id]) => has(id)).flatMap(([, b]) => b);
+    if (pets.includes('fish') && !has('bookshelf')) blocks.push([23, 5, 28, 9]);
+    return { ...ROOM_FLOOR, blocks };
+  }
+  const mansion = home.art === 'mansion';
+  const blocks = [[0, 0, 19.5, 16.5], [13.5, 16.5, 28, 24], [25, 20.5, 28, 24]]; // house, driveway and car, street lamp
+  if (!mansion) blocks.push([21.5, 0, 28, 7.5]); // the tree out back
+  if (mansion) blocks.push([0, 9.5, 3.5, 15], [22.5, 10.5, 28, 15.5], [1.5, 12.5, 13.5, 18.5], [0, 17, 11, 20]); // trees, pool, hedge
+  if (home.river) blocks.push([0, 19.5, 13.5, 24]); // the water
+  else blocks.push([0.5, 18.5, 5.5, 24]); // the front tree
+  return { ...YARD_FLOOR, blocks };
+}
+
+// What each piece covers on the floor: [x0, y0, x1, y1].
+const PIECE_BOXES = {
+  desk: [[3, 1, 10, 4], [6, 5, 8, 7.5]], bookshelf: [[1, 3, 3, 9]], tvstand: [[14, 1, 21, 3]], espresso: [[24, 1, 27, 4]],
+  fishtank: [[24, 6, 27, 8]], lamp: [[21.5, 4.5, 22.5, 5.5]], plants: [[1, 17, 3, 19]], beanbag: [[4, 11, 7, 14]], couch: [[13, 13, 22, 17]],
+};
+
+const WALKERS = { cat: { speed: 2.2, rest: [2, 7] }, bunny: { speed: 3.6, rest: [1, 4], hops: true } };
+const DOG_SPEED = { dog: 3, dachshund: 2.4, corgi: 2.8, poodle: 3.2, husky: 3.8, golden: 3.4 };
+
+/**
+ * Pets that wander around the room or the yard. step(dt) moves them, draw(P) paints them onto a frame.
+ * prev: the walkers from the last scene, so pets keep their spots when the scene redraws.
+ */
+export function petWalkers(where, { pets = [], furniture = [], home = {}, dim = 0, prev = null } = {}) {
+  const area = walkArea(where, { furniture, pets, home });
+  const blocked = (x, y) => x < area.x0 || x > area.x1 || y < area.y0 || y > area.y1
+    || area.blocks.some(([a, b, c, d]) => x > a && x < c && y > b && y < d);
+  const randomSpot = () => {
+    for (let i = 0; i < 40; i++) {
+      const x = area.x0 + Math.random() * (area.x1 - area.x0), y = area.y0 + Math.random() * (area.y1 - area.y0);
+      if (!blocked(x, y)) return [x, y];
+    }
+    return null;
+  };
+  const near = (w) => { // somewhere a short walk away, so pets mosey rather than sprint across the room
+    for (let i = 0; i < 30; i++) {
+      const r = 3 + Math.random() * 8, t = Math.random() * Math.PI * 2;
+      const x = w.x + Math.cos(t) * r, y = w.y + Math.sin(t) * r;
+      if (!blocked(x, y) && !blocked((x + w.x) / 2, (y + w.y) / 2)) return [x, y];
+    }
+    return randomSpot();
+  };
+  const old = new Map((prev?.where === where ? prev.list : []).map((w) => [w.id, w]));
+  const ids = pets.filter((id) => id === 'cat' || id === 'bunny' || DOGS.includes(id));
+  const list = ids.map((id, i) => {
+    const kind = WALKERS[id] || { speed: DOG_SPEED[id] || 3, rest: [1.5, 5] };
+    const o = old.get(id);
+    const spot = o && !blocked(o.x, o.y) ? [o.x, o.y] : randomSpot();
+    if (!spot) return null;
+    return { id, ...kind, x: spot[0], y: spot[1], tx: null, ty: null, wait: 0.5 + Math.random() * 2 + i * 0.4,
+      flip: o ? o.flip : i % 2 === 0, walked: 0 };
+  }).filter(Boolean);
+
+  function step(dt) {
+    for (const w of list) {
+      if (w.tx == null) {
+        w.wait -= dt;
+        if (w.wait <= 0) { const t = near(w); if (t) [w.tx, w.ty] = t; else w.wait = 1; }
+        continue;
+      }
+      const dx = w.tx - w.x, dy = w.ty - w.y, d = Math.hypot(dx, dy);
+      const go = Math.min(d, w.speed * dt);
+      const nx = w.x + (dx / (d || 1)) * go, ny = w.y + (dy / (d || 1)) * go;
+      const sdx = 2 * (dx - dy); // which way it's heading on screen
+      if (Math.abs(sdx) > 0.05) w.flip = sdx > 0;
+      if (d < 0.05 || blocked(nx, ny)) {
+        w.tx = w.ty = null;
+        w.walked = 0;
+        w.wait = w.rest[0] + Math.random() * (w.rest[1] - w.rest[0]);
+        continue;
+      }
+      w.x = nx; w.y = ny; w.walked += go;
+    }
+  }
+
+  function paint(P, w) {
+    const moving = w.tx != null;
+    let lift = 0;
+    if (moving && w.hops) lift = Math.round(3 * Math.abs(Math.sin((w.walked / 1.2) * Math.PI)));
+    else if (moving) lift = Math.floor(w.walked * 2.5) % 2; // a little bob with each step
+    const [sx, sy] = new Iso(P, area.ox, area.oy).p(w.x, w.y, area.z);
+    drawSprite(P, w.id, Math.round(sx), Math.round(sy), w.flip, 1, { lift, dim });
+  }
+  const draw = (P) => [...list].sort((a, b) => a.x + a.y - (b.x + b.y)).forEach((w) => paint(P, w));
+
+  return { where, list, step, draw, paint, count: list.length };
 }

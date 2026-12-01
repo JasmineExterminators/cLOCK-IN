@@ -76,6 +76,11 @@ export class Pix {
     canvas.height = this.h;
     canvas.getContext('2d').putImageData(new ImageData(this.d, this.w, this.h), 0, 0);
   }
+  // Redraw onto a canvas that's already this size (for animation frames).
+  blit(canvas) {
+    if (canvas.width !== this.w || canvas.height !== this.h) return this.draw(canvas);
+    canvas.getContext('2d').putImageData(new ImageData(this.d, this.w, this.h), 0, 0);
+  }
 }
 
 // 2:1 isometric projection. World x runs down-right, y runs down-left, z up.
