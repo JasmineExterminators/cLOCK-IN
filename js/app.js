@@ -1,5 +1,5 @@
 import { CARS, HOMES, CITIES, PAYDAY, FURNITURE, PETS, livingCosts, costPerDay, rankFor, nextRank, LEGACY_HOME, LEGACY_CAR } from './data.js';
-import { renderRoom, renderItemTile, drawYardPets } from './room.js';
+import { renderRoom, renderItemTile, drawYardPets, petWalkers } from './room.js';
 import { initBoard } from './board.js';
 import { renderScene, renderCarSide, renderHomeTile } from './art.js';
 import { Pix, hex } from './pixel.js';
@@ -50,7 +50,9 @@ const fresh = () => ({
   activeCrew: null, // the crew shown on the Friends page
   paydayEmails: true, // email me when my paycheck is ready
   liveEdited: false, // the start of the shift on the clock now was moved by hand
-  breakAt: null, // on a water cooler run since this time; the timer is paused and the break isn't paid
+  breakAt: null, // on a break since this time; the timer is paused and the break isn't paid
+  breakName: '', // what the break on now is called
+  nextBreak: 0, // which break name the button shows next (a new one after every break)
   shiftOrigin: null, // when the shift on the clock started, before breaks pushed clockedInAt later
   bonuses: [], // milestone bonuses: { id, title, amount, at, paid, checkNo }
   appliedReports: [], // upheld report ids already applied to my shifts
@@ -274,19 +276,25 @@ function clockOut() {
 const toggleClock = () => (state.breakAt ? endBreak() : state.clockedInAt ? clockOut() : clockIn());
 
 /* ------------------------------------------------------------------ */
-/* Water cooler run: a 5-minute break that pauses the timer            */
+/* Breaks: 5 minutes that pause the timer, with a new name every time */
 /* ------------------------------------------------------------------ */
 
 const BREAK_MS = 5 * 60e3;
-const COOLER_LINES = [
-  'Refilling your water bottle very, very slowly',
-  'Hearing about someone’s fantasy league',
-  'Reading every flyer on the fridge',
-  'Debating whether the office plant is real',
-  'Pretending to look for a snack',
-  'Agreeing that this week has been a lot',
+// Each break gets one of these names, with lines for the clock's status while you're away.
+const BREAKS = [
+  { name: 'Break-room run', lines: ['Checking the fridge for free food', 'Microwaving something 4 minutes too long', 'Reading every flyer on the fridge'] },
+  { name: 'Vending machine raid', lines: ['Feeding in a very crumpled dollar', 'Watching your chips hang off the coil', 'Pressing B4. Getting B5.'] },
+  { name: 'Snack drawer heist', lines: ['Cracking open the emergency granola bars', 'Pretending you only took one'] },
+  { name: 'Coffee pilgrimage', lines: ['Waiting on the slowest coffee pot in Pittsburgh', 'Adding a little coffee to your creamer'] },
+  { name: 'Hallway lap', lines: ['Taking the long way back', 'Nodding at someone you sort of know'] },
+  { name: 'Fresh-air field trip', lines: ['Standing outside dramatically', 'Touching grass, as prescribed'] },
+  { name: 'Copy room hideout', lines: ['Pretending the printer jammed', 'Hiding behind a stack of paper'] },
+  { name: 'Stretch-and-yawn', lines: ['Touching your toes, or trying to', 'Cracking every joint you have'] },
+  { name: 'Hydration station stop', lines: ['Refilling your water bottle very, very slowly', 'Agreeing that this week has been a lot'] },
 ];
-let coolerLine = 0;
+const breakFor = (name) => BREAKS.find((b) => b.name === name) || BREAKS[0];
+const nextBreakName = () => BREAKS[(state.nextBreak || 0) % BREAKS.length].name;
+let breakLine = 0;
 let breakTimer = null;
 let breakNagged = false;
 let audio = null;
@@ -310,14 +318,18 @@ function chime() {
 function startBreak() {
   if (!state.clockedInAt || state.breakAt) return;
   state.breakAt = Date.now();
+  state.breakName = nextBreakName();
+  // the next break gets a different name
+  const now = (state.nextBreak || 0) % BREAKS.length;
+  state.nextBreak = (now + 1 + Math.floor(Math.random() * (BREAKS.length - 1))) % BREAKS.length;
   breakNagged = false;
-  coolerLine = Math.floor(Math.random() * COOLER_LINES.length);
+  breakLine = Math.floor(Math.random() * breakFor(state.breakName).lines.length);
   try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch {}
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   scheduleBreakReminder();
   save();
   renderAll();
-  toast('Off to the water cooler. Your timer is paused. Back in 5.');
+  toast(`${state.breakName}! Your timer is paused. Back in 5.`);
 }
 
 // quiet: clocking out straight from a break
@@ -325,12 +337,14 @@ function endBreak(quiet = false) {
   if (!state.breakAt) return;
   const away = Date.now() - state.breakAt;
   state.clockedInAt += away; // push the start later, so the shift's length leaves the break out
+  const name = state.breakName || 'break';
   state.breakAt = null;
+  state.breakName = '';
   clearTimeout(breakTimer);
   if (quiet) return;
   save();
   renderAll();
-  toast(`Back from the water cooler after ${dur(away)}. Locked back in.`);
+  toast(`Back from your ${name.toLowerCase()} after ${dur(away)}. Locked back in.`);
 }
 
 function scheduleBreakReminder() {
@@ -343,10 +357,10 @@ function breakOver() {
   if (!state.breakAt || breakNagged) return;
   breakNagged = true;
   chime();
-  toast('Water cooler run’s over. Time to lock back in.');
+  toast(`${state.breakName || 'Break'}’s over. Time to lock back in.`);
   if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
     try {
-      const n = new Notification('Time to lock back in', { body: 'Your 5-minute water cooler run is up.', icon: 'favicon.svg', tag: 'clockin-break' });
+      const n = new Notification('Time to lock back in', { body: `Your 5-minute ${(state.breakName || 'break').toLowerCase()} is up.`, icon: 'favicon.svg', tag: 'clockin-break' });
       n.onclick = () => { window.focus(); n.close(); };
     } catch {}
   }
@@ -453,16 +467,46 @@ $('#bank-deposit').addEventListener('click', () => openCheck(undeposited()[0]));
 /* ------------------------------------------------------------------ */
 
 let lastSceneKey = '';
+let drawFrame = null, frame = null, walkers = null, petLoop = null, petLast = 0;
+// About 12 frames a second, only while the dashboard is showing and the tab is visible.
+function startPets() {
+  if (petLoop) return;
+  const tick = (t) => {
+    if (!walkers) { petLoop = null; return; }
+    petLoop = requestAnimationFrame(tick);
+    if (view !== 'dashboard' || t - petLast < 80) return;
+    const dt = Math.min(0.2, (t - (petLast || t)) / 1000);
+    petLast = t;
+    walkers.step(dt);
+    drawFrame().blit($('#scene'));
+  };
+  petLast = 0;
+  petLoop = requestAnimationFrame(tick);
+}
 let placeView = 'out'; // out | in
 function renderSceneIfChanged() {
   const key = `${placeView}|${state.equipped.home}|${state.equipped.car}|${!!state.clockedInAt}|${state.pets}|${state.owned.furniture}`;
   if (key === lastSceneKey) return;
   lastSceneKey = key;
   const home = homeById(state.equipped.home), working = !!state.clockedInAt;
-  const P = placeView === 'in'
-    ? renderRoom(home, state.owned.furniture, state.pets, { working })
-    : drawYardPets(renderScene(home, carById(state.equipped.car), { working }), state.pets);
-  P.draw($('#scene'));
+  const where = placeView === 'in' ? 'room' : 'yard';
+  const walk = !matchMedia('(prefers-reduced-motion: reduce)').matches && state.pets.some((id) => id !== 'fish');
+  // Pets wander around the scene. The room is redrawn every frame so furniture can hide a pet behind it;
+  // the yard is drawn once and the pets are painted on top.
+  walkers = walk ? petWalkers(where, { pets: state.pets, furniture: state.owned.furniture, home, prev: walkers }) : null;
+  if (!walkers?.count) walkers = null;
+  const room = () => renderRoom(home, state.owned.furniture, state.pets, { working, walkers });
+  const base = placeView === 'in' ? null
+    : walkers ? renderScene(home, carById(state.equipped.car), { working }) : drawYardPets(renderScene(home, carById(state.equipped.car), { working }), state.pets);
+  drawFrame = placeView === 'in' ? room : () => {
+    if (!walkers) return base;
+    frame = frame?.w === base.w ? frame : new Pix(base.w, base.h);
+    frame.d.set(base.d);
+    walkers.draw(frame);
+    return frame;
+  };
+  drawFrame().draw($('#scene'));
+  if (walkers) startPets();
   $('#scene').setAttribute('aria-label', placeView === 'in' ? 'Inside your place' : 'Your home and car');
   $('#place-home').textContent = home.name;
   const n = state.owned.furniture.length, pets = state.pets.map((id) => PETS.find((p) => p.id === id)?.name.toLowerCase());
@@ -496,18 +540,19 @@ function renderClock() {
   $('#shift-earned').textContent = usd((ms / HOUR) * rate);
   $('#shift-rate').textContent = `this shift at ${usd(rate, false)}/hr`;
   $('#clock-status-text').textContent = brk
-    ? (left > 0 ? `${COOLER_LINES[coolerLine]}. Back in ${clock(left).replace(/^0:/, '')}` : `Over your break by ${clock(-left).replace(/^0:/, '')}. Lock back in!`)
+    ? (left > 0 ? `${breakFor(state.breakName).lines[breakLine % breakFor(state.breakName).lines.length]}. Back in ${clock(left).replace(/^0:0?/, '')}` : `Over your break by ${clock(-left).replace(/^0:0?/, '')}. Lock back in!`)
     : on ? `On the clock since ${time(state.clockedInAt)}` : 'Off the clock';
-  $('#shift-rate').textContent = brk ? 'paused while you’re at the water cooler' : `this shift at ${usd(rate, false)}/hr`;
+  $('#shift-rate').textContent = brk ? `paused for your ${(state.breakName || 'break').toLowerCase()}` : `this shift at ${usd(rate, false)}/hr`;
   $('#edit-start-btn').hidden = !on || brk;
   $('#break-row').hidden = !on;
   $('#break-btn').hidden = brk;
+  $('#break-label').textContent = nextBreakName();
   $('#break-out').hidden = !brk;
   $('#punch-label').textContent = brk ? 'Back to work' : on ? 'Clock out' : 'Clock in';
   const input = $('#task-input');
   input.disabled = on;
   if (on) input.value = state.task || '';
-  document.title = brk ? (left > 0 ? `Break ${clock(left).replace(/^0:/, '')} · cLOCK IN` : (Math.floor(Date.now() / 1000) % 2 ? 'Lock back in! · cLOCK IN' : '⏰ Break’s over')) : on ? `${t} · cLOCK IN` : 'cLOCK IN';
+  document.title = brk ? (left > 0 ? `Break ${clock(left).replace(/^0:0?/, '')} · cLOCK IN` : (Math.floor(Date.now() / 1000) % 2 ? 'Lock back in! · cLOCK IN' : '⏰ Break’s over')) : on ? `${t} · cLOCK IN` : 'cLOCK IN';
   $('#stat-pending').textContent = usd(pendingPay() + (ms / HOUR) * rate);
 }
 
@@ -728,6 +773,7 @@ function myCard() {
     weekStart: startOfWeek(),
     clockedInAt: state.clockedInAt || null,
     breakAt: state.clockedInAt ? state.breakAt || null : null,
+    breakName: state.clockedInAt && state.breakAt ? state.breakName || '' : '',
     task: state.clockedInAt ? state.task || '' : '',
     pets: state.pets,
     shifts: sorted().filter((x) => x.end > Date.now() - 7 * DAY).slice(-14).reverse()
@@ -1108,7 +1154,7 @@ function tickFriends() {
     const card = c.id === currentUser()?.id ? { ...c, ...myCard() } : c;
     if (st) {
       st.innerHTML = card.clockedInAt && card.breakAt
-        ? `<span class="pulse cooler" aria-hidden="true"></span> At the water cooler, ${Date.now() - card.breakAt < BREAK_MS ? `back in ${Math.max(1, Math.ceil((card.breakAt + BREAK_MS - Date.now()) / 60e3))}m` : `${Math.floor((Date.now() - card.breakAt - BREAK_MS) / 60e3)}m over`}`
+        ? `<span class="pulse cooler" aria-hidden="true"></span> ${esc(card.breakName || 'On a break')}, ${Date.now() - card.breakAt < BREAK_MS ? `back in ${Math.max(1, Math.ceil((card.breakAt + BREAK_MS - Date.now()) / 60e3))}m` : `${Math.floor((Date.now() - card.breakAt - BREAK_MS) / 60e3)}m over`}`
         : card.clockedInAt
         ? `<span class="pulse on" aria-hidden="true"></span> On the clock ${clock(Date.now() - card.clockedInAt)}${card.task ? `, on ${esc(card.task)}` : ''}`
         : '<span class="pulse" aria-hidden="true"></span> Off the clock';
