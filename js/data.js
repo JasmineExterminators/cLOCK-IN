@@ -109,6 +109,28 @@ export const PETS = [
   { id: 'golden', name: 'Golden retriever', price: 800, upkeep: 10, tile: '#6f7a8a', dog: true, blurb: 'Brings you a sock every time you clock out. Eats a lot.' },
 ];
 
+// Toys sit in your room, and the pets they're for play with them. No upkeep.
+export const TOYS = [
+  { id: 'carrot', name: 'Carrot chew', price: 10, for: 'bunny', tile: '#77857c', blurb: 'Crunchy. Bunnies nibble it between naps.' },
+  { id: 'yarn', name: 'Ball of yarn', price: 12, for: 'cat', tile: '#8c6f60', blurb: 'Batted under the couch within the hour.' },
+  { id: 'ball', name: 'Tennis ball', price: 15, for: 'dog', tile: '#5d7f8c', blurb: 'Dogs chase it around the room. Comes back slightly damp.' },
+  { id: 'rope', name: 'Rope tug toy', price: 20, for: 'dog', tile: '#97a5b4', blurb: 'For tug-of-war with whoever walks by.' },
+  { id: 'bone', name: 'Chew bone', price: 25, for: 'dog', tile: '#7c5f58', blurb: 'Keeps a dog busy for a whole problem set.' },
+  { id: 'post', name: 'Scratching post', price: 60, for: 'cat', tile: '#a0937a', blurb: 'So the couch survives the semester.' },
+  { id: 'bed', name: 'Pet bed', price: 80, for: 'all', tile: '#6f7a8a', blurb: 'A plaid cushion for naps. Everyone fights over it.' },
+];
+
+// Accessories belong to one pet. Each pet wears one per spot: neck, head, face.
+export const GEAR = [
+  { id: 'collar', name: 'Red collar', slot: 'neck', price: 15, tile: '#8c6f60', blurb: 'With a little gold tag.' },
+  { id: 'bow', name: 'Pink bow', slot: 'head', price: 20, tile: '#a0937a', blurb: 'Clipped on between the ears.' },
+  { id: 'bandana', name: 'Blue bandana', slot: 'neck', price: 25, tile: '#5d7f8c', blurb: 'Very park-ready.' },
+  { id: 'hat', name: 'Party hat', slot: 'head', price: 30, tile: '#7c5f58', blurb: 'For paydays, birthdays, and finishing a problem set.' },
+  { id: 'bowtie', name: 'Bow tie', slot: 'neck', price: 35, tile: '#6f7a8a', blurb: 'Business casual.' },
+  { id: 'shades', name: 'Sunglasses', slot: 'face', price: 45, tile: '#97a5b4', blurb: 'Too cool to lock in. Locks in anyway.' },
+  { id: 'crown', name: 'Tiny crown', slot: 'head', price: 150, tile: '#77857c', blurb: 'They already acted like this. Now it’s official.' },
+];
+
 // What living costs per day: utilities for your home plus care for each pet.
 export function livingCosts(homeId, petIds = []) {
   const home = HOMES.find((h) => h.id === homeId) || HOMES[0];

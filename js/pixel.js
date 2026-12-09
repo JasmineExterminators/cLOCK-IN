@@ -84,35 +84,40 @@ export class Pix {
 }
 
 // 2:1 isometric projection. World x runs down-right, y runs down-left, z up.
+// k is the scale: k screen pixels per world unit vertically (2k horizontally), so k = 2 draws at double detail.
 export class Iso {
-  constructor(pix, ox, oy) {
+  constructor(pix, ox, oy, k = 1) {
     this.pix = pix;
     this.ox = ox;
     this.oy = oy;
+    this.k = k;
   }
   p(x, y, z) {
-    return [this.ox + 2 * x - 2 * y, this.oy + x + y - z];
+    const k = this.k;
+    return [this.ox + 2 * k * (x - y), this.oy + k * (x + y - z)];
   }
   // World coords of a point on the plane z, from screen coords.
   unproject(sx, sy, z) {
-    const xmy = (sx - this.ox) / 2;
-    const xpy = sy - this.oy + z;
+    const k = this.k;
+    const xmy = (sx - this.ox) / (2 * k);
+    const xpy = (sy - this.oy) / k + z;
     return [(xpy + xmy) / 2, (xpy - xmy) / 2];
   }
   /**
    * Draw a box. Faces: top, left (faces viewer, runs along x), right (runs along y).
    * Optional per-pixel functions return a color or null for the base color.
-   *   topFn(wx, wy, sx, sy)   leftFn(u, v, sx, sy)   rightFn(u, v, sx, sy)
+   *   topFn(wx, wy, sx, sy)   leftFn(u, v, sx, sy, uf, vf)   rightFn(u, v, sx, sy, uf, vf)
    * u = position along the wall (0 at the front corner side for right; 0 at the far-left for left),
-   * v = height above the box bottom (0..h-1).
+   * v = height above the box bottom (0..h-1). uf and vf are the same, not rounded, for detail finer than a unit.
    */
   box(x, y, z, a, b, h, o) {
-    const P = this.pix;
+    const P = this.pix, k = this.k;
     const top = o.top, left = o.left || shade(top, -0.18), right = o.right || shade(top, -0.34);
+    const A = a * k, B = b * k, HP = Math.round(h * k);
     const [tx, ty] = this.p(x, y, z + h);
-    const Lx = tx - 2 * b, Ly = ty + b;
-    const Bx = tx + 2 * a - 2 * b, By = ty + a + b;
-    const Rx = tx + 2 * a;
+    const Lx = tx - 2 * B, Ly = ty + B;
+    const Bx = tx + 2 * A - 2 * B, By = ty + A + B;
+    const Rx = tx + 2 * A;
     const rim = o.rim === false ? null : shade(top, 0.14);
     for (let sx = Lx; sx <= Rx; sx++) {
       const upper = sx < tx ? Ly - Math.floor((sx - Lx) / 2) : ty + Math.floor((sx - tx) / 2);
@@ -126,14 +131,16 @@ export class Iso {
         if (rim && sy === lower) c = rim;
         P.set(sx, sy, c);
       }
-      if (h <= 0) continue;
+      if (HP <= 0) continue;
       const isLeft = sx < Bx;
-      const u = isLeft ? Math.floor((sx - Lx) / 2) : Math.min(b - 1, Math.floor((sx - Bx) / 2));
+      const uf = isLeft ? (sx - Lx) / (2 * k) : (sx - Bx) / (2 * k);
+      const u = isLeft ? Math.floor(uf) : Math.min(Math.max(0, Math.ceil(b) - 1), Math.floor(uf));
       const fn = isLeft ? o.leftFn : o.rightFn;
       let base = isLeft ? left : right;
-      for (let r = 1; r <= h; r++) {
-        const v = h - r;
-        let c = fn ? fn(u, v, sx, lower + r) || base : base;
+      for (let r = 1; r <= HP; r++) {
+        const vf = (HP - r) / k;
+        const v = Math.floor(vf);
+        let c = fn ? fn(u, v, sx, lower + r, uf, vf) || base : base;
         if (sx === Bx && o.corner !== false) c = shade(c, 0.1);
         P.set(sx, lower + r, c);
       }
