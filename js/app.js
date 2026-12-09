@@ -1,5 +1,7 @@
-import { CARS, HOMES, CITIES, PAYDAY, FURNITURE, PETS, livingCosts, costPerDay, rankFor, nextRank, LEGACY_HOME, LEGACY_CAR } from './data.js';
-import { renderRoom, renderItemTile, drawYardPets, petWalkers } from './room.js';
+import { CARS, HOMES, CITIES, PAYDAY, FURNITURE, PETS, TOYS, GEAR, livingCosts, costPerDay, rankFor, nextRank, LEGACY_HOME, LEGACY_CAR } from './data.js';
+import { renderRoom, renderItemTile, drawYardPets } from './room.js';
+import { petLife } from './petlife.js';
+import { drawCritter } from './critters.js';
 import { initBoard } from './board.js';
 import { renderScene, renderCarSide, renderHomeTile } from './art.js';
 import { Pix, hex } from './pixel.js';
@@ -42,8 +44,10 @@ const fresh = () => ({
   sessions: [], // { id, start, end, task, rate, earned, paid, checkNo }
   checks: [], // { no, payday, from, gross, ms, shifts: [ids], deposited }
   balance: 0,
-  owned: { car: ['bike'], home: ['pgh-dorm'], furniture: [] },
+  owned: { car: ['bike'], home: ['pgh-dorm'], furniture: [], toys: [] },
   pets: [], // pet ids; each costs money every day
+  petNames: {}, // pet id -> the name you gave it
+  petGear: {}, // pet id -> { owned: [accessory ids], on: { neck, head, face } }
   equipped: { car: 'bike', home: 'pgh-dorm' },
   lastPayday: prevPayday(Date.now()),
   crews: [], // codes of the crews I'm in, e.g. ['K7MPQ2']
@@ -83,6 +87,9 @@ function migrate(s) {
   if (!Array.isArray(s.crews)) s.crews = [];
   s.owned.furniture = (s.owned.furniture || []).filter((id) => FURNITURE.some((f) => f.id === id));
   s.pets = (s.pets || []).filter((id) => PETS.some((p) => p.id === id));
+  s.owned.toys = (s.owned.toys || []).filter((id) => TOYS.some((t) => t.id === id));
+  if (!s.petNames || typeof s.petNames !== 'object') s.petNames = {};
+  if (!s.petGear || typeof s.petGear !== 'object') s.petGear = {};
   for (const k of ['bonuses', 'appliedReports']) if (!Array.isArray(s[k])) s[k] = [];
   s.bonuses.forEach((b) => { if (!Number.isFinite(b.at)) b.at = Date.now(); });
   return s;
@@ -467,55 +474,169 @@ $('#bank-deposit').addEventListener('click', () => openCheck(undeposited()[0]));
 /* ------------------------------------------------------------------ */
 
 let lastSceneKey = '';
-let drawFrame = null, frame = null, walkers = null, petLoop = null, petLast = 0;
+let drawFrame = null, frame = null, walkers = null, petLoop = null, petLast = 0, animate = false;
 // About 12 frames a second, only while the dashboard is showing and the tab is visible.
 function startPets() {
   if (petLoop) return;
   const tick = (t) => {
-    if (!walkers) { petLoop = null; return; }
+    if (!animate) { petLoop = null; return; }
     petLoop = requestAnimationFrame(tick);
     if (view !== 'dashboard' || t - petLast < 80) return;
     const dt = Math.min(0.2, (t - (petLast || t)) / 1000);
     petLast = t;
-    walkers.step(dt);
+    walkers?.step(dt);
     drawFrame().blit($('#scene'));
   };
   petLast = 0;
   petLoop = requestAnimationFrame(tick);
 }
+const gearOn = (id) => state.petGear[id]?.on || {};
+const petName = (id) => state.petNames[id] || '';
+const petKind = (id) => PETS.find((p) => p.id === id)?.name.toLowerCase() || id;
 let placeView = 'out'; // out | in
 function renderSceneIfChanged() {
-  const key = `${placeView}|${state.equipped.home}|${state.equipped.car}|${!!state.clockedInAt}|${state.pets}|${state.owned.furniture}`;
+  const key = `${placeView}|${state.equipped.home}|${state.equipped.car}|${!!state.clockedInAt}|${state.pets}|${state.owned.furniture}|${state.owned.toys}|${JSON.stringify(state.petNames)}|${JSON.stringify(state.petGear)}`;
   if (key === lastSceneKey) return;
   lastSceneKey = key;
   const home = homeById(state.equipped.home), working = !!state.clockedInAt;
-  const where = placeView === 'in' ? 'room' : 'yard';
-  const walk = !matchMedia('(prefers-reduced-motion: reduce)').matches && state.pets.some((id) => id !== 'fish');
-  // Pets wander around the scene. The room is redrawn every frame so furniture can hide a pet behind it;
+  const inside = placeView === 'in';
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Pets wander and play. The room is redrawn every frame (furniture hides pets behind it, the fish swims);
   // the yard is drawn once and the pets are painted on top.
-  walkers = walk ? petWalkers(where, { pets: state.pets, furniture: state.owned.furniture, home, prev: walkers }) : null;
-  if (!walkers?.count) walkers = null;
-  const room = () => renderRoom(home, state.owned.furniture, state.pets, { working, walkers });
-  const base = placeView === 'in' ? null
+  walkers = motion ? petLife(inside ? 'room' : 'yard', { pets: state.pets, furniture: state.owned.furniture, toys: state.owned.toys, home, gearOf: gearOn, prev: walkers }) : null;
+  if (walkers && !walkers.count) walkers = null;
+  const base = inside ? null
     : walkers ? renderScene(home, carById(state.equipped.car), { working }) : drawYardPets(renderScene(home, carById(state.equipped.car), { working }), state.pets);
-  drawFrame = placeView === 'in' ? room : () => {
-    if (!walkers) return base;
-    frame = frame?.w === base.w ? frame : new Pix(base.w, base.h);
-    frame.d.set(base.d);
-    walkers.draw(frame);
-    return frame;
-  };
+  drawFrame = inside
+    ? () => renderRoom(home, state.owned.furniture, state.pets, { working, walkers, t: performance.now() / 1000, toys: state.owned.toys, gear: state.petGear && Object.fromEntries(state.pets.map((id) => [id, gearOn(id)])) })
+    : () => {
+      if (!walkers) return base;
+      frame = frame?.w === base.w ? frame : new Pix(base.w, base.h);
+      frame.d.set(base.d);
+      walkers.draw(frame);
+      return frame;
+    };
   drawFrame().draw($('#scene'));
-  if (walkers) startPets();
+  animate = motion && (inside || !!walkers);
+  if (animate) startPets();
   $('#scene').setAttribute('aria-label', placeView === 'in' ? 'Inside your place' : 'Your home and car');
   $('#place-home').textContent = home.name;
-  const n = state.owned.furniture.length, pets = state.pets.map((id) => PETS.find((p) => p.id === id)?.name.toLowerCase());
+  const n = state.owned.furniture.length, pets = state.pets.map((id) => petName(id) || `your ${petKind(id)}`);
   $('#place-car').textContent = placeView === 'in'
-    ? (n || pets.length ? [n ? `${n} piece${n === 1 ? '' : 's'} of furniture` : '', pets.length ? `your ${pets.join(' and ')}` : ''].filter(Boolean).join(', ') : 'Empty for now. Furniture from the shop shows up here.')
+    ? (n || pets.length ? [n ? `${n} piece${n === 1 ? '' : 's'} of furniture` : '', pets.length ? listWords(pets) : ''].filter(Boolean).join(', ') : 'Empty for now. Furniture from the shop shows up here.')
     : carById(state.equipped.car).name;
+  renderPetRow();
   $$('[data-place]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.place === placeView)));
 }
 $$('[data-place]').forEach((b) => b.addEventListener('click', () => { placeView = b.dataset.place; renderSceneIfChanged(); }));
+const listWords = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/* ---------- pets: chips under your place, and each pet's card ---------- */
+
+const portraitCache = new Map();
+function petPortrait(id) {
+  const key = `${id}|${JSON.stringify(gearOn(id))}`;
+  if (!portraitCache.has(key)) {
+    // draw the whole pet, then crop around its head
+    const big = new Pix(48, 48), P = new Pix(22, 22);
+    const [hx, top] = drawCritter(big, id, 26, 40, { s: 1, pose: 'stand', t: 0.3, gear: gearOn(id) });
+    const ox = Math.round(hx) - 11, oy = Math.round(top) - 2;
+    for (let y = 0; y < 22; y++) for (let x = 0; x < 22; x++) {
+      const sx = x + ox, sy = y + oy;
+      if (sx < 0 || sy < 0 || sx >= 48 || sy >= 48) continue;
+      const i = (sy * 48 + sx) * 4, o = (y * 22 + x) * 4;
+      for (let c = 0; c < 4; c++) P.d[o + c] = big.d[i + c];
+    }
+    portraitCache.set(key, P);
+  }
+  return portraitCache.get(key);
+}
+
+function renderPetRow() {
+  const row = $('#pet-row');
+  const pets = state.pets.filter((id) => id !== 'fish');
+  const fish = state.pets.includes('fish');
+  row.hidden = !pets.length && !fish;
+  row.innerHTML = [...pets, ...(fish ? ['fish'] : [])].map((id) => `<button type="button" class="pet-chip" data-pet="${id}" title="Name ${id === 'fish' ? 'your fish' : 'and dress up'}">
+      ${id === 'fish' ? '' : `<canvas data-portrait="${id}"></canvas>`}<span>${petName(id) ? esc(petName(id)) : `Name your ${esc(petKind(id))}`}</span>${petName(id) ? `<span class="muted">${esc(petKind(id))}</span>` : ''}</button>`).join('');
+  $$('canvas[data-portrait]', row).forEach((cv) => petPortrait(cv.dataset.portrait).draw(cv));
+}
+$('#pet-row').addEventListener('click', (e) => { const b = e.target.closest('[data-pet]'); if (b) openPet(b.dataset.pet); });
+
+let petOpen = null, petAnim = null;
+function openPet(id, { fresh: isNew = false } = {}) {
+  petOpen = id;
+  const kind = petKind(id);
+  $('#pet-title').textContent = isNew ? `Welcome home, ${kind}` : petName(id) || `Your ${kind}`;
+  $('#pet-name').value = petName(id);
+  $('#pet-name').placeholder = { cat: 'Mochi', bunny: 'Clover', fish: 'Bubbles', dachshund: 'Noodle', corgi: 'Biscuit', poodle: 'Pierre', husky: 'Juno', golden: 'Sunny' }[id] || 'Pickle';
+  $('#pet-foot').textContent = isNew ? 'You can rename them any time from under your place.' : '';
+  $('#pet-shop').hidden = id === 'fish';
+  renderPetGear();
+  $('#pet-dialog').showModal();
+  $('#pet-name').focus();
+  const cv = $('#pet-preview');
+  const start = performance.now();
+  cancelAnimationFrame(petAnim);
+  const frameFn = (now) => {
+    if (!$('#pet-dialog').open) return;
+    const t = (now - start) / 1000;
+    const P = new Pix(80, 60);
+    if (id === 'fish') {
+      for (let y = 8; y < 52; y++) for (let x = 12; x < 68; x++) P.set(x, y, hex(y < 12 ? '#9fd3de' : y > 46 ? '#d8c9a8' : '#5fa3b5'));
+      const fx = 40 + Math.sin(t * 0.8) * 16, dir = Math.cos(t * 0.8) > 0 ? -1 : 1;
+      for (let dx = -3; dx <= 3; dx++) for (let dy = -2; dy <= 2; dy++) if (dx * dx / 9 + dy * dy / 4 <= 1) P.set(fx + dx, 30 + dy + Math.sin(t * 2), hex('#f08a3c'));
+      for (let dy = -3; dy <= 3; dy++) P.set(fx + dir * 4, 30 + dy + Math.sin(t * 2), hex('#d0602a'));
+    } else {
+      const pose = ['stand', 'stand', 'sit', 'stand'][Math.floor(t / 2.5) % 4];
+      drawCritter(P, id, 40, 50, { s: 2, t, pose: id === 'bunny' && pose === 'sit' ? 'stand' : pose, look: Math.sin(t * 2.2) > 0.7 ? 1 : 0, gear: gearOn(id), tongue: pose === 'stand' && id !== 'cat' && id !== 'bunny' });
+    }
+    P.draw(cv);
+    petAnim = requestAnimationFrame(frameFn);
+  };
+  petAnim = requestAnimationFrame(frameFn);
+}
+
+function renderPetGear() {
+  const id = petOpen;
+  const box = $('#pet-gear');
+  if (id === 'fish') { box.innerHTML = '<span class="muted small">Fish don’t wear accessories. They’re perfect as they are.</span>'; return; }
+  const g = state.petGear[id] || { owned: [], on: {} };
+  box.innerHTML = g.owned.length
+    ? GEAR.filter((x) => g.owned.includes(x.id)).map((x) => `<button type="button" class="gear-chip" data-gear="${x.id}" aria-pressed="${g.on[x.slot] === x.id}">${esc(x.name)}</button>`).join('')
+    : '<span class="muted small">Nothing yet. Accessories are in the Shop.</span>';
+}
+
+function savePetName() {
+  if (!petOpen) return;
+  const name = $('#pet-name').value.replace(/\s+/g, ' ').trim().slice(0, 16);
+  if (name === petName(petOpen)) return;
+  if (name) state.petNames[petOpen] = name; else delete state.petNames[petOpen];
+  save();
+  renderAll();
+  renderPetRow();
+}
+$('#pet-gear').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-gear]');
+  if (!b || !petOpen) return;
+  const item = GEAR.find((x) => x.id === b.dataset.gear);
+  const g = state.petGear[petOpen];
+  g.on[item.slot] = g.on[item.slot] === item.id ? null : item.id;
+  save();
+  renderPetGear();
+  renderPetRow();
+  if (view === 'shop') renderShop();
+});
+$('#pet-form').addEventListener('submit', (e) => { e.preventDefault(); $('#pet-dialog').close(); });
+$('#pet-dialog').addEventListener('close', () => { savePetName(); petOpen = null; cancelAnimationFrame(petAnim); });
+$('#pet-shop').addEventListener('click', () => {
+  const id = petOpen;
+  $('#pet-dialog').close();
+  gearPet = id;
+  shopTab = 'gear';
+  location.hash = '#shop';
+  renderShop();
+});
 
 let lastTimer = '', lastOn = null;
 function renderClock() {
@@ -700,8 +821,15 @@ const SHOP = {
   cars: { slot: 'car', items: () => CARS, art: (it) => renderCarSide(it) },
   furniture: { slot: 'furniture', items: () => FURNITURE, art: (it) => renderItemTile('furniture', it.id) },
   pets: { slot: 'pet', items: () => PETS, art: (it) => renderItemTile('pet', it.id) },
+  toys: { slot: 'toy', items: () => TOYS, art: (it) => renderItemTile('toy', it.id) },
+  gear: { slot: 'gear', items: () => GEAR, art: (it) => renderItemTile('gear', it.id, { pet: gearPetFor() }) },
 };
-const ownsItem = (slot, id) => (slot === 'pet' ? state.pets : state.owned[slot]).includes(id);
+const ownsItem = (slot, id) => slot !== 'gear' && (slot === 'pet' ? state.pets : slot === 'toy' ? state.owned.toys : state.owned[slot]).includes(id);
+const dressable = () => state.pets.filter((id) => id !== 'fish');
+let gearPet = null; // which pet the Accessories tab is shopping for
+const gearPetFor = () => (dressable().includes(gearPet) ? gearPet : dressable()[0] || 'dog');
+const TOY_FOR = { dog: 'For dogs', cat: 'For cats', bunny: 'For bunnies', all: 'For any pet' };
+const hasKind = (k) => k === 'all' || state.pets.some((id) => (k === 'dog' ? PETS.find((p) => p.id === id)?.dog : id === k));
 function renderShop() {
   $$('.tabs [role=tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === shopTab)));
   const { slot, items, art } = SHOP[shopTab];
@@ -716,14 +844,25 @@ function renderShop() {
       let btn;
       if (equipped) btn = `<button class="tile-btn" disabled>Equipped</button>`;
       else if (owned && equips) btn = `<button class="tile-btn" data-equip="${it.id}">Equip</button>`;
-      else if (owned) btn = `<button class="tile-btn owned" disabled>${slot === 'pet' ? 'Part of the family' : 'In your room'}</button>`;
-      else
+      else if (owned && slot === 'pet') btn = `<button class="tile-btn" data-pet-open="${it.id}">${petName(it.id) ? `${esc(petName(it.id))}’s card` : 'Name and dress up'}</button>`;
+      else if (owned) btn = `<button class="tile-btn owned" disabled>In your room</button>`;
+      else if (slot === 'gear') {
+        const pets = dressable(), who = gearPetFor();
+        const g = state.petGear[who] || { owned: [], on: {} };
+        const has = g.owned.includes(it.id), wearing = g.on[it.slot] === it.id;
+        const pick = pets.length > 1 ? `<select data-gear-pet aria-label="Which pet">${pets.map((id) => `<option value="${id}" ${id === who ? 'selected' : ''}>${esc(petName(id) || petKind(id))}</option>`).join('')}</select>` : '';
+        btn = !pets.length ? `<button class="tile-btn" disabled>Get a pet first</button>`
+          : `<div class="tile-pick">${pick}${wearing ? `<button class="tile-btn owned" data-gear-wear="${it.id}">Wearing it</button>`
+            : has ? `<button class="tile-btn" data-gear-wear="${it.id}">Put it on</button>`
+            : `<button class="tile-btn buy" data-gear-buy="${it.id}" ${afford ? '' : 'disabled'}>${afford ? `Buy for ${usd(it.price, false)}` : `${usd(it.price - state.balance, false)} more`}</button>`}</div>`;
+      } else
         btn = `<button class="tile-btn buy" data-buy="${it.id}" ${afford ? '' : 'disabled'}>${
           afford ? `Buy for ${usd(it.price, false)}` : `${usd(it.price - state.balance, false)} more`
         }</button>`;
       const perDay = slot === 'home' ? it.utilities : slot === 'pet' ? it.upkeep : 0;
-      const cost = perDay ? `<span class="tile-cost">${slot === 'home' ? 'Utilities' : 'Care'} ${usd(perDay, false)}/day</span>` : '';
-      return `<article class="tile${equipped || (owned && !equips) ? ' equipped' : ''}">
+      const cost = perDay ? `<span class="tile-cost">${slot === 'home' ? 'Utilities' : 'Care'} ${usd(perDay, false)}/day</span>`
+        : slot === 'toy' ? `<span class="tile-for">${TOY_FOR[it.for]}${hasKind(it.for) ? '' : ', and you don’t have one yet'}</span>` : '';
+      return `<article class="tile${equipped || (owned && !equips && slot !== 'pet') ? ' equipped' : ''}">
         <div class="tile-art" style="--tile:${it.tile}"><canvas data-art="${shopTab}:${it.id}"></canvas>${
           it.hood ? `<span class="tile-hood">${it.hood}</span>` : ''}</div>
         <div class="tile-body">
@@ -738,8 +877,9 @@ function renderShop() {
   $$('canvas[data-art]', tiles).forEach((cv) => {
     const key = cv.dataset.art;
     const id = key.split(':')[1];
-    if (!tileCache.has(key)) tileCache.set(key, art(items().find((x) => x.id === id)));
-    tileCache.get(key).draw(cv);
+    const cacheKey = shopTab === 'gear' ? `${key}|${gearPetFor()}` : key;
+    if (!tileCache.has(cacheKey)) tileCache.set(cacheKey, art(items().find((x) => x.id === id)));
+    tileCache.get(cacheKey).draw(cv);
   });
   $('#cities').innerHTML = shopTab !== 'homes' ? '' : `<h2>More cities</h2><div class="city-row">${CITIES.filter((c) => !c.open)
     .map((c) => `<div class="city"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>
@@ -1466,6 +1606,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 $$('.tabs [role=tab]').forEach((b) => b.addEventListener('click', () => { shopTab = b.dataset.tab; renderShop(); }));
+$('#tiles').addEventListener('change', (e) => { if (e.target.matches('[data-gear-pet]')) { gearPet = e.target.value; renderShop(); } });
 
 $('#tiles').addEventListener('click', (e) => {
   const { slot, items: list } = SHOP[shopTab];
@@ -1477,14 +1618,38 @@ $('#tiles').addEventListener('click', (e) => {
     if (state.balance < it.price || ownsItem(slot, it.id)) return;
     state.balance = round2(state.balance - it.price);
     if (slot === 'pet') state.pets.push(it.id);
+    else if (slot === 'toy') state.owned.toys.push(it.id);
     else state.owned[slot].push(it.id);
     if (slot === 'home' || slot === 'car') state.equipped[slot] = it.id;
-    if (slot === 'furniture' || slot === 'pet') placeView = 'in';
+    if (slot === 'furniture' || slot === 'pet' || slot === 'toy') placeView = 'in';
     save();
-    toast(slot === 'pet' ? `Welcome home, ${it.name.toLowerCase()}. Care costs ${usd(it.upkeep, false)} a day, taken from each paycheck.`
+    if (slot === 'pet') openPet(it.id, { fresh: true });
+    toast(slot === 'pet' ? `Care costs ${usd(it.upkeep, false)} a day, taken from each paycheck.`
+      : slot === 'toy' ? `The ${it.name.toLowerCase()} is in your room now.`
       : slot === 'furniture' ? `The ${it.name.toLowerCase()} is in your room now.`
       : slot === 'home' ? `You moved into the ${it.name}. Utilities are ${usd(it.utilities, false)} a day.`
       : `You bought the ${it.name} for ${usd(it.price, false)}. It's at your place now.`);
+    renderAll();
+  } else if (e.target.closest('[data-pet-open]')) {
+    openPet(e.target.closest('[data-pet-open]').dataset.petOpen);
+  } else if (e.target.closest('[data-gear-buy], [data-gear-wear]')) {
+    const b = e.target.closest('[data-gear-buy], [data-gear-wear]');
+    const it = GEAR.find((x) => x.id === (b.dataset.gearBuy || b.dataset.gearWear));
+    const who = gearPetFor();
+    const g = (state.petGear[who] = state.petGear[who] || { owned: [], on: {} });
+    const name = petName(who) || `your ${petKind(who)}`;
+    if (b.dataset.gearBuy) {
+      if (state.balance < it.price || g.owned.includes(it.id)) return;
+      state.balance = round2(state.balance - it.price);
+      g.owned.push(it.id);
+      g.on[it.slot] = it.id;
+      toast(`${name[0].toUpperCase()}${name.slice(1)} is wearing the ${it.name.toLowerCase()}.`);
+    } else {
+      g.on[it.slot] = g.on[it.slot] === it.id ? null : it.id;
+      toast(g.on[it.slot] ? `Put the ${it.name.toLowerCase()} on ${name}.` : `Took the ${it.name.toLowerCase()} off ${name}.`);
+    }
+    placeView = 'in';
+    save();
     renderAll();
   } else if (equip) {
     const it = items.find((x) => x.id === equip.dataset.equip);

@@ -91,7 +91,7 @@
             <div class="break-row" id="break-row" hidden>
               <button class="ghost-btn break-btn" id="break-btn" type="button">
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h8l-1 4H5z" /><path d="M5 6h6v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z" /><path d="M8 8.5v2.5" /></svg>
-                <span id="break-label">Water cooler run</span><span class="break-len">5 min</span>
+                <span id="break-label">Break-room run</span><span class="break-len">5 min</span>
               </button>
               <button class="text-btn" id="break-out" type="button" hidden>Clock out instead</button>
             </div>
@@ -105,6 +105,7 @@
                 <button type="button" data-place="in" aria-pressed="false">Inside</button>
               </div>
             </div>
+            <div class="pet-row" id="pet-row" hidden></div>
             <figcaption>
               <div>
                 <strong id="place-home">Oakland dorm double</strong>
@@ -174,6 +175,8 @@
           <button role="tab" aria-selected="false" data-tab="cars">Cars</button>
           <button role="tab" aria-selected="false" data-tab="furniture">Furniture</button>
           <button role="tab" aria-selected="false" data-tab="pets">Pets</button>
+          <button role="tab" aria-selected="false" data-tab="toys">Toys</button>
+          <button role="tab" aria-selected="false" data-tab="gear">Accessories</button>
         </div>
         <div class="tiles" id="tiles"></div>
         <div class="cities" id="cities"></div>
@@ -380,6 +383,21 @@
       <p class="account-error" id="edit-error" role="alert" hidden></p>
       <button class="punch small" type="submit">Save changes</button>
       <div class="account-foot"><span class="muted small">Your crew can see that a shift was edited.</span><button class="text-btn" id="edit-cancel" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <!-- A pet's card: name and accessories -->
+  <dialog id="pet-dialog" class="account-dialog pet-dialog" aria-labelledby="pet-title">
+    <form id="pet-form" class="account-form" novalidate>
+      <canvas id="pet-preview" aria-hidden="true"></canvas>
+      <h2 id="pet-title">Your pet</h2>
+      <label><span>Name</span><input id="pet-name" type="text" maxlength="16" autocomplete="off" /></label>
+      <div class="pet-gear-wrap">
+        <span class="muted small">Wearing</span>
+        <div class="pet-gear" id="pet-gear"></div>
+      </div>
+      <button class="punch small" type="submit">Done</button>
+      <div class="account-foot"><span class="muted small" id="pet-foot"></span><button class="text-btn" id="pet-shop" type="button">Shop accessories</button></div>
     </form>
   </dialog>
 
